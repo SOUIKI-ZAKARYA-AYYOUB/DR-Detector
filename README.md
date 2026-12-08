@@ -1,14 +1,24 @@
 # RetinaGuard
 
-A Next.js workshop prototype with an EPSP nurse screening workspace and a CHU / EPH specialist queue. The one-second scan, risk scores, Grad-CAM overlay, and call action are simulated. The prototype runs entirely in the browser.
+A multi-page Next.js prototype for **AI-Assisted Diabetic Retinopathy Screening** powered by a trained **MobileNetV2** CNN (`model/dr_full_model.keras`) exported to TensorFlow.js (`public/model/`) for 100% on-device browser inference.
 
-## Demo flow
+## Pages & Workflow
 
-1. In **Nurse Screening**, load **Healthy Eye**, **High-Risk DR**, or **Blurry Capture** to see the three preset outcomes. An uploaded photo can use any of the same preset outcomes.
-2. Select **High-Risk DR**, enable the illustrative Grad-CAM overlay, and send the case to the specialist queue.
-3. In **Specialist Queue**, the latest referral appears first for triage. The remaining rows are ordered by AI risk score. Open a row to confirm urgency, log a correction, or mark it low risk.
+1. **Home (`/`)** — Overview of **RetinaGuard** and the 3-step pipeline:
+   - Upload retinal image (`JPG`, `PNG`, `WebP`, or `DICOM .dcm`)
+   - See live MobileNetV2 DR risk probability, 5-class breakdown, and Grad-CAM heatmap
+   - Add the patient to the score-ranked specialist priority queue
+2. **Screen (`/screen/`)** — Upload any `JPG`, `PNG`, `WebP`, or `DICOM (.dcm)` scan (or run the built-in test images). Runs live MobileNetV2 inference in the browser, displays all 5 class probabilities (`No DR`, `Mild DR`, `Moderate DR`, `Severe DR`, `Proliferative DR`), computes a live `out_relu` Grad-CAM heatmap, and adds patients to the Priority Queue ranked by risk score.
+3. **Priority Queue (`/queue/`)** — Score-ranked specialist triage list with **Filter by clinic** and **+ Add clinic** support, plus a slide-over human-in-the-loop review drawer.
+4. **CNN Proof (`/proof/`)** — Live MobileNetV2 layer walkthrough, APTOS 2019 training data summary (`3,662` images), validation metrics (`95.63%` binary screening accuracy, `94.85%` sensitivity, `96.42%` specificity, `732`-image confusion matrix), real-world FDA precedent, and responsible-AI safeguards.
 
-The current browser tab stores screening and review records in session storage. Uploaded images stay in page memory for preview and are released when the page closes or reloads.
+## Re-exporting the Keras model
+
+If `model/dr_full_model.keras` is updated, re-export it to `public/model/` with:
+
+```sh
+python scripts/export_tfjs.py
+```
 
 ## Run locally
 
@@ -19,17 +29,9 @@ npm run dev
 
 Open http://localhost:3000.
 
-## Prepare a static workshop copy
+## Build an offline static copy
 
 ```sh
 npm run build
 python3 -m http.server 3000 --bind 127.0.0.1 --directory out
 ```
-
-The static export bundles the example photographs for offline use.
-
-## Photo credits
-
-- **Healthy Eye** uses Mikael Häggström’s photograph, resized for the web. **Blurry Capture** uses the same photograph with simulated defocus and reduced brightness. [Fundus photograph of normal left eye](https://commons.wikimedia.org/wiki/File:Fundus_photograph_of_normal_left_eye.jpg) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
-- **High-Risk DR** uses National Eye Institute photograph EDA01, resized for the web. [Fundus proliferative retinopathy](https://commons.wikimedia.org/wiki/File:Fundus_Proliferative_retinopathy_EDA01.JPG) · [Public Domain Mark](https://creativecommons.org/publicdomain/mark/1.0/)
-

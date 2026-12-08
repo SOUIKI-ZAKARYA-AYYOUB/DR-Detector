@@ -1,126 +1,232 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowRight, Plus, Upload } from "lucide-react";
+import { useRef, useState } from "react";
 import {
-  ArrowRight, CalendarDays, CircleAlert, CircleCheck, Eye, Focus, ImagePlus,
-  ScanEye, ScanLine, Stethoscope, UserRound,
-} from "lucide-react";
-import { useRef } from "react";
-import { clinics, sampleIds, samples, type RetinalPhoto, type SampleId } from "./clinic-data";
+  getPriorityTier,
+  getProjectedRank,
+  sampleIds,
+  samples,
+  type SampleId,
+} from "./clinic-data";
+import { useClinic } from "./clinic-context";
 import RetinalPreview, { HeatmapSwitch } from "./retinal-preview";
-import { SeverityBadge } from "./specialist-queue";
+import { PriorityBadge, SeverityBadge } from "./specialist-queue";
 
-export type Capture = {
-  sample: SampleId;
-  upload?: { photo: RetinalPhoto; fileName: string };
-};
+export default function NurseScreening() {
+  const {
+    data,
+    patientId,
+    setPatientId,
+    clinic,
+    setClinic,
+    addClinic,
+    scan,
+    heatmap,
+    setHeatmap,
+    uploadError,
+    loadSample,
+    uploadPhoto,
+    sendToPriorityQueue,
+    startNextPatient,
+  } = useClinic();
 
-export type Scan = {
-  capture: Capture;
-  pending: boolean;
-  id: number;
-};
-
-const sampleIcons = { healthy: Eye, referable: ScanEye, blurry: Focus };
-
-export default function NurseScreening({
-  patientId, clinic, scan, uploadError, heatmap, referred, onPatientChange, onClinicChange,
-  onHeatmapChange, onSample, onUpload, onUploadPreset, onRefer,
-}: {
-  patientId: string;
-  clinic: string;
-  scan: Scan;
-  uploadError: string;
-  heatmap: boolean;
-  referred: boolean;
-  onPatientChange: (id: string) => void;
-  onClinicChange: (clinic: string) => void;
-  onHeatmapChange: (checked: boolean) => void;
-  onSample: (id: SampleId) => void;
-  onUpload: (file: File) => void;
-  onUploadPreset: (id: SampleId) => void;
-  onRefer: () => void;
-}) {
   const fileInput = useRef<HTMLInputElement>(null);
-  const { capture, pending } = scan;
-  const sample = samples[capture.sample];
-  const photo = capture.upload?.photo ?? sample.photo;
-  const referable = capture.sample === "referable";
+  const [addingClinic, setAddingClinic] = useState(false);
+  const [newClinicName, setNewClinicName] = useState("");
+  const [clinicError, setClinicError] = useState("");
+
+  const { capture, pending, prediction, error: inferenceError } = scan;
+  const activePhoto = capture.upload?.photo ?? samples[capture.sample].photo;
+  const trimmedId = patientId.trim().toUpperCase();
+  const alreadyInQueue = data.queue.some((patient) => patient.id === trimmedId);
+
+  const isHighRisk = prediction?.severity === "Referable DR";
+  const isUncertain = prediction?.severity === "Uncertain";
+  const isLowRisk = prediction?.severity === "Low Risk";
+  const isUngradable = prediction?.severity === "Ungradable";
+  const canShowHeatmap = Boolean(prediction && (isHighRisk || isUncertain) && prediction.heatmapUrl);
+  const projectedRank = prediction
+    ? getProjectedRank(data.queue, prediction.score, alreadyInQueue ? trimmedId : undefined)
+    : 1;
+  const priorityTier = prediction
+    ? getPriorityTier(prediction.score, prediction.severity)
+    : "Routine";
+
+  function handleAddClinic(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const res = addClinic(newClinicName, true);
+    if (!res.ok) {
+      setClinicError(res.error ?? "Could not add clinic.");
+      return;
+    }
+    setNewClinicName("");
+    setClinicError("");
+    setAddingClinic(false);
+  }
 
   return (
-    <>
-      <div className="page-heading">
-        <h1>Nurse screening</h1>
-        <p>Screen a retinal photo and route the result from your EPSP clinic.</p>
+    <div className="screen-page">
+      <div className="page-heading page-heading-row">
+        <div>
+          <h1>Screen retinal image</h1>
+          <p>
+            Upload a JPG, PNG, or DICOM scan to run live MobileNetV2 prediction and place the
+            patient in the priority queue.
+          </p>
+        </div>
+        <button type="button" className="button secondary-button" onClick={startNextPatient}>
+          <Plus size={15} aria-hidden="true" />
+          New patient
+        </button>
       </div>
+
       <div className="screening-grid">
-        <section className="panel patient-panel" aria-labelledby="patient-heading">
+        <section className="panel" aria-labelledby="patient-heading">
           <div className="panel-heading">
-            <div className="heading-with-icon">
-              <span className="panel-icon"><UserRound size={19} aria-hidden="true" /></span>
-              <h2 id="patient-heading">Patient &amp; retinal image</h2>
-            </div>
+            <h2 id="patient-heading">1. Patient &amp; retinal image</h2>
           </div>
+
           <div className="panel-body">
             <div className="patient-strip">
               <div className="field">
                 <label htmlFor="patient-id">Patient ID</label>
-                <input id="patient-id" value={patientId} onChange={(event) => onPatientChange(event.target.value)}
-                  autoComplete="off" maxLength={36} placeholder="DZ-13-0482" required />
+                <input
+                  id="patient-id"
+                  value={patientId}
+                  onChange={(event) => setPatientId(event.target.value)}
+                  autoComplete="off"
+                  maxLength={36}
+                  placeholder="DZ-13-0482"
+                  required
+                />
               </div>
               <div className="field">
-                <label htmlFor="clinic">Wilaya / Clinic</label>
-                <select id="clinic" value={clinic} onChange={(event) => onClinicChange(event.target.value)}>
-                  {clinics.map((option) => <option key={option} value={option}>{option}</option>)}
+                <div className="field-label-row">
+                  <label htmlFor="clinic">Clinic</label>
+                  <button
+                    type="button"
+                    className="text-action"
+                    onClick={() => {
+                      setAddingClinic((open) => !open);
+                      setClinicError("");
+                    }}
+                  >
+                    {addingClinic ? "Cancel" : "+ Add clinic"}
+                  </button>
+                </div>
+                <select
+                  id="clinic"
+                  value={clinic}
+                  onChange={(event) => setClinic(event.target.value)}
+                >
+                  {data.clinics.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
+
+            {addingClinic && (
+              <form className="add-clinic-form" onSubmit={handleAddClinic}>
+                <div className="add-clinic-row">
+                  <input
+                    id="new-clinic-screen"
+                    name="newClinic"
+                    type="text"
+                    aria-label="New clinic name"
+                    value={newClinicName}
+                    onChange={(event) => {
+                      setNewClinicName(event.target.value);
+                      if (clinicError) setClinicError("");
+                    }}
+                    placeholder="e.g. Oran — EPSP Clinic"
+                    maxLength={64}
+                    autoFocus
+                  />
+                  <button type="submit" className="button primary-button compact-button">
+                    Add
+                  </button>
+                </div>
+                {clinicError && (
+                  <p className="field-error" role="alert">
+                    {clinicError}
+                  </p>
+                )}
+              </form>
+            )}
+
             <div
               className="upload-box"
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault();
                 const file = event.dataTransfer.files[0];
-                if (file) onUpload(file);
+                if (file) void uploadPhoto(file);
               }}
             >
-              <RetinalPreview photo={photo} heatmap={heatmap && !pending} scanId={pending ? scan.id : undefined} />
+              <RetinalPreview
+                photo={activePhoto}
+                heatmap={heatmap && !pending && canShowHeatmap}
+                heatmapUrl={prediction?.heatmapUrl}
+                heatmapStrength={isHighRisk ? "high" : "moderate"}
+              />
+
               <div className="upload-toolbar">
                 <div className="upload-description">
-                  <ImagePlus size={18} aria-hidden="true" />
+                  <Upload size={16} aria-hidden="true" />
                   <div>
-                    <strong>{capture.upload?.fileName ?? "Upload a fundus photo"}</strong>
-                    <small>JPEG, PNG, or WebP · Up to 10 MB</small>
+                    <strong>{capture.upload?.fileName ?? "Upload a retinal image"}</strong>
+                    <small>JPG, PNG, WebP, or DICOM (.dcm) · Runs locally in browser</small>
                   </div>
                 </div>
-                <input ref={fileInput} id="photo-upload" type="file" accept="image/jpeg,image/png,image/webp"
-                  aria-label="Fundus photo" hidden onChange={(event) => {
+                <input
+                  ref={fileInput}
+                  id="photo-upload"
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.dcm,.dicom,image/jpeg,image/png,image/webp,application/dicom"
+                  aria-label="Upload retinal image (JPG, PNG, or DICOM)"
+                  hidden
+                  onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (file) onUpload(file);
-                  }} />
-                <button className="button secondary-button upload-button" type="button" onClick={() => fileInput.current?.click()}>
-                  {capture.upload ? "Replace photo" : "Upload photo"}
+                    if (file) void uploadPhoto(file);
+                  }}
+                />
+                <button
+                  className="button secondary-button upload-button"
+                  type="button"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  {capture.upload ? "Replace" : "Choose file"}
                 </button>
               </div>
             </div>
-            {uploadError && <p className="field-error" role="alert"><CircleAlert size={16} aria-hidden="true" /> {uploadError}</p>}
-            {capture.upload && (
-              <div className="field upload-preset">
-                <label htmlFor="upload-preset">Preset outcome for uploaded photo</label>
-                <select id="upload-preset" value={capture.sample} onChange={(event) => onUploadPreset(event.target.value as SampleId)}>
-                  {sampleIds.map((id) => <option key={id} value={id}>{samples[id].name}</option>)}
-                </select>
-              </div>
+
+            {uploadError && (
+              <p className="field-error" role="alert">
+                {uploadError}
+              </p>
             )}
+
             <div className="quick-samples" role="group" aria-labelledby="samples-heading">
-              <h3 id="samples-heading">Quick demo samples</h3>
-              <div className="sample-buttons">
-                {sampleIds.map((id) => {
-                  const Icon = sampleIcons[id];
+              <h3 id="samples-heading">Test images (predicted live by trained CNN)</h3>
+              <div className="sample-buttons-three">
+                {sampleIds.map((id: SampleId) => {
+                  const active = !capture.upload && capture.sample === id;
                   return (
-                    <button key={id} className="sample-button" type="button" aria-pressed={!capture.upload && capture.sample === id} onClick={() => onSample(id)}>
-                      <Icon size={17} aria-hidden="true" />
-                      <span><small>Load Sample:</small> <strong>{samples[id].name}</strong></span>
+                    <button
+                      key={id}
+                      className="sample-button"
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => loadSample(id)}
+                    >
+                      <strong>{samples[id].name}</strong>
+                      <small>{samples[id].shortLabel}</small>
                     </button>
                   );
                 })}
@@ -129,78 +235,164 @@ export default function NurseScreening({
           </div>
         </section>
 
-        <section className="panel result-panel" aria-labelledby="result-heading" aria-busy={pending}>
+        <section className="panel" aria-labelledby="result-heading" aria-busy={pending}>
           <div className="panel-heading">
-            <div className="heading-with-icon">
-              <span className="panel-icon"><ScanLine size={19} aria-hidden="true" /></span>
-              <h2 id="result-heading">On-Device AI Result</h2>
-            </div>
-            <span className="badge simulation-badge" data-tone="neutral">Simulation</span>
+            <h2 id="result-heading">2. Risk probability &amp; queue</h2>
+            <span className="plain-tag">
+              MobileNetV2{prediction?.inferenceMs ? ` · ${prediction.inferenceMs} ms` : ""}
+            </span>
           </div>
+
           <div className="panel-body result-body">
             <p className="visually-hidden" role="status">
-              {pending ? "Running simulated scan." : sample.score === null ? "Ungradable image." : `${sample.score}% simulated score. ${sample.severity}.`}
+              {pending
+                ? "Running MobileNetV2 inference."
+                : !prediction
+                  ? "Prediction unavailable."
+                  : prediction.score === null
+                    ? "Ungradable image."
+                    : `${prediction.score}% DR risk probability. ${prediction.predictedGrade}.`}
             </p>
+
             {pending ? (
               <div className="scanning-result">
-                <span className="busy-icon"><ScanLine size={24} aria-hidden="true" /></span>
-                <h3>Analyzing retinal image</h3>
-                <p>Running the on-device screening demo.</p>
-                <div className="scan-progress" key={scan.id} aria-hidden="true"><span /></div>
+                <h3>Running MobileNetV2 CNN…</h3>
+                <p>Evaluating image quality and running on-device neural network inference.</p>
+                <div className="scan-progress" key={scan.id} aria-hidden="true">
+                  <span />
+                </div>
+              </div>
+            ) : inferenceError || !prediction ? (
+              <div className="scanning-result">
+                <h3>Inference error</h3>
+                <p>{inferenceError || "Could not analyze this image."}</p>
               </div>
             ) : (
               <>
                 <div className="quality-row">
                   <div>
                     <h3>Image quality</h3>
-                    <p>{sample.quality === "PASS" ? "Suitable for screening" : "Too Dark / Motion Blur"}</p>
+                    <p>{prediction.qualityNote}</p>
                   </div>
-                  <span className="badge quality-badge" data-tone={sample.quality === "PASS" ? "green" : "neutral"}>
-                    {sample.quality === "PASS" ? <CircleCheck size={14} aria-hidden="true" /> : <CircleAlert size={14} aria-hidden="true" />}
-                    {sample.quality}
+                  <span
+                    className="badge"
+                    data-tone={prediction.quality === "PASS" ? "neutral" : "risk"}
+                  >
+                    {prediction.quality}
                   </span>
                 </div>
+
                 <div className="risk-panel">
-                  <h3>Risk score</h3>
-                  {sample.score !== null ? (
+                  <div className="risk-header-row">
+                    <h3>DR risk probability</h3>
+                    {prediction.score !== null && (
+                      <span className="predicted-grade-label">
+                        Predicted: <strong>{prediction.predictedGrade}</strong>
+                      </span>
+                    )}
+                  </div>
+                  {prediction.score !== null ? (
                     <>
                       <div className="score-row">
-                        <strong className="risk-score" data-high-risk={referable}>{sample.score}<span>%</span></strong>
-                        <SeverityBadge severity={sample.severity} />
+                        <strong className="risk-score" data-high={isHighRisk ? "true" : undefined}>
+                          {prediction.score}
+                          <span>%</span>
+                        </strong>
+                        <SeverityBadge severity={prediction.severity} />
                       </div>
-                      <div className="score-track" data-high-risk={referable} aria-hidden="true">
-                        <span style={{ width: `${sample.score}%` }} />
+                      <div
+                        className="score-track"
+                        data-high={isHighRisk ? "true" : undefined}
+                        aria-hidden="true"
+                      >
+                        <span style={{ width: `${Math.max(2, prediction.score)}%` }} />
                       </div>
+                      <p className="finding-note">{prediction.findings}</p>
                     </>
-                  ) : <p className="prediction-blocked">Prediction blocked by image quality.</p>}
+                  ) : (
+                    <p className="prediction-blocked">{prediction.findings}</p>
+                  )}
                 </div>
-                {referable && <HeatmapSwitch checked={heatmap} onChange={onHeatmapChange} />}
+
+                {prediction.classes.length > 0 && (
+                  <div className="class-breakdown" aria-label="5-class MobileNetV2 probabilities">
+                    {prediction.classes.map((cls) => (
+                      <div key={cls.key} className="class-row">
+                        <span className="class-name">{cls.label}</span>
+                        <span className="class-bar" aria-hidden="true">
+                          <span style={{ width: `${cls.probability}%` }} />
+                        </span>
+                        <strong className="class-pct">{cls.probability.toFixed(1)}%</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {canShowHeatmap && <HeatmapSwitch checked={heatmap} onChange={setHeatmap} />}
+
+                <div className="queue-preview-box">
+                  <div className="queue-preview-head">
+                    <span>3. Priority queue placement</span>
+                    <PriorityBadge tier={priorityTier} />
+                  </div>
+                  <p>
+                    {alreadyInQueue ? (
+                      <>
+                        Patient <strong>{trimmedId}</strong> is in the queue at{" "}
+                        <strong>Rank #{projectedRank}</strong>.
+                      </>
+                    ) : prediction.score !== null ? (
+                      <>
+                        With <strong>{prediction.score}%</strong> DR risk, this patient will enter
+                        at <strong>Rank #{projectedRank}</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Retake photo first, or refer to <strong>Rank #{projectedRank}</strong> for
+                        manual review.
+                      </>
+                    )}
+                  </p>
+                </div>
+
                 <div className="result-action">
-                  {capture.sample === "healthy" && (
-                    <div className="action-note" data-tone="green">
-                      <CalendarDays size={19} aria-hidden="true" />
-                      <div>
-                        <h3>Stored Locally</h3>
-                        <p>Routine 12-Month Check-up (No City Travel Needed)</p>
-                      </div>
-                    </div>
-                  )}
-                  {referable && (
-                    <>
-                      <div className="action-note" data-tone="risk">
-                        <Stethoscope size={19} aria-hidden="true" />
-                        <div><h3>Priority referral</h3><p>Send this case for specialist review.</p></div>
-                      </div>
-                      <button className="button primary-button referral-button" type="button" disabled={referred || !patientId.trim()} onClick={onRefer}>
-                        {referred ? "Added to Specialist Priority Queue" : "Send to Specialist Priority Queue"}
-                        {referred ? <CircleCheck size={17} aria-hidden="true" /> : <ArrowRight size={17} aria-hidden="true" />}
+                  <p className="action-summary">
+                    {isHighRisk && "Recommended: add to the priority queue for specialist review."}
+                    {isUncertain &&
+                      "Safety rule: uncertain cases are never treated as negative — route to specialist review."}
+                    {isLowRisk &&
+                      "Routine 12-month follow-up stored locally. Clinicians may still override and refer."}
+                    {isUngradable &&
+                      "Please retake the photo, or refer for manual examination if recapture fails."}
+                  </p>
+
+                  {!alreadyInQueue ? (
+                    <button
+                      className={`button ${isHighRisk || isUncertain ? "primary-button" : "secondary-button"} referral-button`}
+                      type="button"
+                      disabled={!trimmedId}
+                      onClick={sendToPriorityQueue}
+                    >
+                      {isHighRisk || isUncertain
+                        ? `Add to Priority Queue (Rank #${projectedRank})`
+                        : isLowRisk
+                          ? "Add to Queue (Clinician Override)"
+                          : "Refer for Manual Exam"}
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <div className="post-referral-actions">
+                      <Link className="button primary-button" href="/queue/">
+                        View Priority Queue
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </Link>
+                      <button
+                        className="button secondary-button"
+                        type="button"
+                        onClick={startNextPatient}
+                      >
+                        Screen Next Patient
                       </button>
-                    </>
-                  )}
-                  {capture.sample === "blurry" && (
-                    <div className="action-note" data-tone="neutral">
-                      <CircleAlert size={19} aria-hidden="true" />
-                      <h3>Ungradable Image — Please Retake Photo Immediately</h3>
                     </div>
                   )}
                 </div>
@@ -209,6 +401,6 @@ export default function NurseScreening({
           </div>
         </section>
       </div>
-    </>
+    </div>
   );
 }
